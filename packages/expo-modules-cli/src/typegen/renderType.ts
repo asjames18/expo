@@ -1,3 +1,5 @@
+import { parse } from '@babel/parser';
+import type { TSType } from '@babel/types';
 import type { JSType, TypeNode } from 'expo-modules-macros';
 
 /** The TypeScript type for each `typeof` a primitive can report. `function` has none. */
@@ -45,11 +47,11 @@ export function renderType(node: TypeNode, ctx: RenderContext): string {
     case 'optional': {
       // `| null` would otherwise bind to a closure's result type instead of the closure itself.
       const wrapped = renderType(node.wrapped, ctx);
-      return `${node.wrapped.kind === 'function' ? `(${wrapped})` : wrapped} | null`;
+      return `${node.wrapped.kind === 'function' ? `(${wrapped})` : wrapForUnion(wrapped)} | null`;
     }
     case 'array': {
       const element = renderType(node.element, ctx);
-      return `${isCompound(element) ? `(${element})` : element}[]`;
+      return `${needsArrayParens(element) ? `(${element})` : element}[]`;
     }
     case 'dictionary':
       return `Record<${renderType(node.key, ctx)}, ${renderType(node.value, ctx)}>`;
@@ -74,12 +76,35 @@ export function renderType(node: TypeNode, ctx: RenderContext): string {
       ctx.warn('unknown', `unresolved type '${node.name}' rendered as unknown`);
       return 'unknown';
     }
-    case 'sharedRef':
+    case 'sharedRef': {
+      const key = sharedRefKey(node.native);
+      const resolved = (key ? ctx.resolveRef(key) : undefined) ?? ctx.resolveRef('SharedRef');
+      if (resolved) {
+        return resolved;
+      }
       ctx.warn('unknown', "unsupported type 'SharedRef' rendered as unknown");
       return 'unknown';
-    case 'unknown':
+    }
+    case 'unknown': {
+      const resolved = ctx.resolveRef(node.text);
+      if (resolved) {
+        return resolved;
+      }
       ctx.warn('unknown', `unmodeled Swift type '${node.text}' rendered as unknown`);
       return 'unknown';
+    }
+  }
+}
+
+function sharedRefKey(native: TypeNode): string | null {
+  switch (native.kind) {
+    case 'ref':
+    case 'primitive':
+      return `SharedRef<${native.name}>`;
+    case 'unknown':
+      return `SharedRef<${native.text}>`;
+    default:
+      return null;
   }
 }
 
@@ -99,7 +124,64 @@ export function renderReturnType(
   return result;
 }
 
-/** A union or closure type needs parentheses before an array suffix. */
-function isCompound(rendered: string): boolean {
-  return rendered.includes(' | ') || rendered.includes(' => ');
+/** AST node kinds with lower precedence than `T[]` in TypeScript's type grammar. */
+const ARRAY_ELEMENT_PARENS_TYPES = new Set<TSType['type']>([
+  'TSUnionType',
+  'TSIntersectionType',
+  'TSFunctionType',
+  'TSConstructorType',
+  'TSConditionalType',
+  'TSTypeOperator',
+  'TSInferType',
+  'TSTypePredicate',
+]);
+
+/** AST node kinds with lower precedence than `A | B` in TypeScript's type grammar. */
+const UNION_MEMBER_PARENS_TYPES = new Set<TSType['type']>([
+  'TSFunctionType',
+  'TSConstructorType',
+  'TSConditionalType',
+  'TSInferType',
+  'TSTypePredicate',
+]);
+
+/**
+ * Parses a single TypeScript type expression with no comments or extra statements, returning its
+ * AST node or `null` when invalid.
+ */
+export function parseTypeAnnotation(text: string): TSType | null {
+  try {
+    const ast = parse(`type _ = ${text}\n;`, {
+      sourceType: 'module',
+      plugins: ['typescript'],
+    });
+    if (ast.program.body.length !== 1 || (ast.comments?.length ?? 0) > 0) {
+      return null;
+    }
+    const statement = ast.program.body[0];
+    return statement?.type === 'TSTypeAliasDeclaration' ? statement.typeAnnotation : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Parenthesizes `rendered` when its top-level precedence is lower than a union member (`|`), or
+ * when it is a union written with a leading `|` (which would otherwise emit `A | | B`).
+ */
+export function wrapForUnion(rendered: string): string {
+  const node = parseTypeAnnotation(rendered);
+  if (!node) {
+    return rendered;
+  }
+  const needsParens =
+    UNION_MEMBER_PARENS_TYPES.has(node.type) ||
+    (node.type === 'TSUnionType' && rendered.trimStart().startsWith('|'));
+  return needsParens ? `(${rendered})` : rendered;
+}
+
+/** Whether `rendered` needs parentheses before an array suffix (`[]`). */
+function needsArrayParens(rendered: string): boolean {
+  const node = parseTypeAnnotation(rendered);
+  return node !== null && ARRAY_ELEMENT_PARENS_TYPES.has(node.type);
 }

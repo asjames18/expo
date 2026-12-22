@@ -61,6 +61,14 @@ export function isIdentifier(name: string): boolean {
   return /^[A-Za-z_$][A-Za-z0-9_$]*$/.test(name);
 }
 
+/**
+ * Whether `name` can bind a local identifier in a TypeScript module (a valid identifier, not a
+ * reserved word, and not a strict-mode restricted binding such as `arguments` or `eval`).
+ */
+export function isBindingIdentifier(name: string): boolean {
+  return isIdentifier(name) && !RESERVED_WORDS.has(name) && name !== 'arguments' && name !== 'eval';
+}
+
 /** A class or type member name: as is when it is an identifier, quoted as a string literal otherwise. */
 export function memberName(name: string): string {
   return isIdentifier(name) ? name : JSON.stringify(name);
