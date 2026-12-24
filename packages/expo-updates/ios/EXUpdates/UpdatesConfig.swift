@@ -455,21 +455,32 @@ public final class UpdatesConfig: NSObject {
     return config.optionalValue(forKey: EXUpdatesConfigHasEmbeddedUpdateKey) ?? true
   }
 
+  private static func isValidUpdateUrl(_ url: URL) -> Bool {
+    guard let scheme = url.scheme, !scheme.isEmpty,
+      let host = url.host, !host.isEmpty else {
+      return false
+    }
+    return true
+  }
+
   private static func getUpdateUrl(
     fromDictionary config: [String: Any],
     configOverride: UpdatesConfigOverride?
   ) -> URL? {
     if getDisableAntiBrickingMeasures(fromDictionary: config),
       let updateUrl = configOverride?.updateUrl {
-      return updateUrl
+      return isValidUpdateUrl(updateUrl) ? updateUrl : nil
     }
     return getOriginalEmbeddedUpdateUrl(fromDictionary: config)
   }
 
   private static func getOriginalEmbeddedUpdateUrl(fromDictionary config: [String: Any]) -> URL? {
-    return config.optionalValue(forKey: EXUpdatesConfigUpdateUrlKey).let { it in
-      URL(string: it)
+    guard let urlString: String = config.optionalValue(forKey: EXUpdatesConfigUpdateUrlKey),
+      let url = URL(string: urlString),
+      isValidUpdateUrl(url) else {
+      return nil
     }
+    return url
   }
 
   private static func getRequestHeaders(

@@ -213,4 +213,39 @@ struct UpdatesConfigTests {
     )
     #expect(result == false)
   }
+
+  @Test
+  func `validation rejects update URLs missing scheme or host`() {
+    for invalidUrl in ["relative/path", "https://", "://missing-scheme"] {
+      let dictionary: [String: Any] = [
+        UpdatesConfig.EXUpdatesConfigUpdateUrlKey: invalidUrl,
+        UpdatesConfig.EXUpdatesConfigRuntimeVersionKey: "1"
+      ]
+      #expect(
+        UpdatesConfig.getUpdatesConfigurationValidationResult(fromDictionary: dictionary, configOverride: nil) == .InvalidMissingURL,
+        "Expected InvalidMissingURL for \(invalidUrl)"
+      )
+      #expect(throws: UpdatesConfigError.ExpoUpdatesConfigMissingURLError, "Expected error for \(invalidUrl)") {
+        try UpdatesConfig.config(fromDictionary: dictionary, configOverride: nil)
+      }
+    }
+  }
+
+  @Test
+  func `dev launcher controller requestRelaunch invokes success callback`() {
+    let controller = DevLauncherAppController(
+      initialUpdatesConfiguration: nil,
+      updatesDirectory: nil,
+      updatesDatabase: UpdatesDatabase(),
+      directoryDatabaseException: nil
+    )
+
+    var didSucceed = false
+    controller.requestRelaunch(
+      success: { didSucceed = true },
+      error: { _ in Issue.record("Unexpected error callback") }
+    )
+
+    #expect(didSucceed == true)
+  }
 }
